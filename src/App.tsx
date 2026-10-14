@@ -1,6 +1,7 @@
 import { useEffect, useState, forwardRef, useCallback, useRef, type ComponentPropsWithoutRef } from 'react'
 import { api } from './api'
 import { cardTypeIsItem, type CardType } from './model'
+import { updateItem } from './item-merge'
 import { CardUI } from './components/Card'
 import { RecentCard } from './components/RecentCard'
 import { IframeViewer } from './components/IframeViewer'
@@ -127,8 +128,12 @@ function App() {
   }, [activeTab]);
 
   useEffect(() => {
-    api.init();
-  }, []);
+    return api.init(item => {
+      setItems(prev => prev.map(card => updateItem(card, item)));
+      setSavedItems(prev => prev.map(card => updateItem(card, item)));
+      updateViewers(prev => prev.map(viewer => ({ ...viewer, card: updateItem(viewer.card, item) })));
+    });
+  }, [updateViewers]);
 
   const showToast = useCallback((text: string) => {
     window.clearTimeout(toastTimeout.current);

@@ -1,0 +1,33 @@
+{
+	"key": "RJ01728011",
+	"title": "",
+	"type": "item",
+	"cover": "",
+	"info": [
+		{
+			"url": "https://japaneseasmr.com/151343/",
+			"tag": [
+				{
+					"label": "Circle",
+					"url": "/category/circle/"
+				},
+				{
+					"label": "声優二",
+					"url": "/tag/second/"
+				},
+				{
+					"label": "声優一",
+					"url": "/tag/first/"
+				},
+				{
+					"label": "CV: Plain Voice",
+					"url": "/tag/plain-voice/"
+				},
+				{
+					"label": "Unknown Voice",
+					"url": ""
+				}
+			]
+		}
+	]
+}

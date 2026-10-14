@@ -1,4 +1,4 @@
-import type { CardType } from './model';
+import type { CardType, CardTypeItem } from './model';
 
 interface RequestContext {
     clear: (data?: CardType[]) => void;
@@ -8,7 +8,7 @@ interface RequestContext {
 const pendingRequests = new Map<HTMLIFrameElement, RequestContext>();
 
 export const api = {
-    init: () => {
+    init: (onItem: (item: CardTypeItem) => void) => {
         const findIframe = (event: MessageEvent) => {
             for (const kv of pendingRequests) {
                 if (kv[0].contentWindow === event.source) {
@@ -18,7 +18,7 @@ export const api = {
             return null
         }
         // 共享的全局监听器
-        window.addEventListener('message', (event: MessageEvent) => {
+        const handleMessage = (event: MessageEvent) => {
             if (!event.data) return;
             const type = event.data.type;
             const data = event.data.data;
@@ -41,13 +41,20 @@ export const api = {
                 return;
             }
 
-            // 收到解析数据
-            if (type === 'PLANE_DATA_RESULT') {
+            // 收到列表解析数据，结束对应的后台请求。
+            if (type === 'PLANE_RECV_LIST') {
                 const kv = findIframe(event)
                 if (kv) kv[1].clear(data)
                 return
             }
-        });
+
+            // 详情来自观看窗口，只更新已有作品，不结束列表请求。
+            if (type === 'PLANE_RECV_ITEM') {
+                onItem(data);
+            }
+        };
+        window.addEventListener('message', handleMessage);
+        return () => window.removeEventListener('message', handleMessage);
     },
     /**
      * 在后台通过 iframe 加载指定的 url，获取解析后的卡片列表

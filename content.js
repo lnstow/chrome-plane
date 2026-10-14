@@ -17,8 +17,47 @@
   }
 
   // src/content/sites/japaneseasmr.ts
+  function parseCategories(root, pageUrl) {
+    return Array.from(root.querySelectorAll(".post-meta-span.post-meta-span-category a")).map((a) => ({ label: a.textContent.trim(), url: relativeUrl(getHref(a, pageUrl), pageUrl) })).filter((tag) => !tag.label.includes("SFW") && !tag.label.includes("Requested"));
+  }
+  function parseJapaneseAsmrItem(doc, pageUrl) {
+    const paragraphs = Array.from(doc.querySelectorAll(".entry-content p"));
+    const key = paragraphs.map((p) => p.textContent.match(/RJ Code:\s*(RJ\d+)\b/)?.[1]).find(Boolean);
+    if (!key)
+      return;
+    const tags = Array.from(doc.querySelectorAll("p.post-meta.post-tags a")).map((a) => {
+      const text = a.textContent.replace(/\s+/g, " ").trim();
+      return {
+        text,
+        label: text.match(/【([^】]+)】/)?.[1].trim() || text,
+        url: relativeUrl(getHref(a, pageUrl), pageUrl)
+      };
+    });
+    const voices = (paragraphs.find((p) => /^\s*CV\s*[:：]/i.test(p.textContent))?.textContent ?? "").replace(/^\s*CV\s*[:：]\s*/i, "").split(/[,、，]/).map((name) => name.trim()).filter(Boolean);
+    const cv = voices.map((name) => {
+      const tag = tags.find((tag2) => tag2.text.toLowerCase().includes(name.toLowerCase()));
+      if (!tag)
+        return { label: name, url: "" };
+      return { label: tag.label, url: tag.url };
+    });
+    return {
+      key,
+      title: "",
+      type: "item",
+      updateDate: dateStr(),
+      updateCount: 1,
+      cover: "",
+      info: [{
+        url: pageUrl,
+        tag: [
+          ...parseCategories(doc, pageUrl),
+          ...cv
+        ]
+      }]
+    };
+  }
   function parseJapaneseAsmr(doc = document, pageUrl = location.href) {
-    if (doc.querySelector(".plyr__poster") !== null) {
+    if (doc.querySelector("#cleanp_audio") !== null) {
       doc.addEventListener("click", (event) => {
         if (event.target instanceof Element && event.target.matches("a")) {
           event.preventDefault();
@@ -27,7 +66,7 @@
           console.log("拦截到了动态生成的按钮点击！");
         }
       }, true);
-      return;
+      return parseJapaneseAsmrItem(doc, pageUrl);
     }
     const data = [];
     const list = doc.querySelectorAll("div.entry-preview-wrapper.clearfix");
@@ -54,7 +93,7 @@
         info: [{
           url: getHref(link, pageUrl),
           tag: [
-            ...Array.from(item.querySelectorAll(".post-meta-span.post-meta-span-category a")).map((a) => ({ label: a.textContent.trim(), url: relativeUrl(getHref(a, pageUrl), pageUrl) })).filter((tag) => !tag.label.includes("SFW") && !tag.label.includes("Requested")),
+            ...parseCategories(item, pageUrl),
             ...cv
           ]
         }]
@@ -114,7 +153,7 @@
       if (data === undefined)
         return;
       topWindow.postMessage({
-        type: "PLANE_DATA_RESULT",
+        type: Array.isArray(data) ? "PLANE_RECV_LIST" : "PLANE_RECV_ITEM",
         data
       }, "*");
     };

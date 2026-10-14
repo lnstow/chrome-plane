@@ -1,9 +1,58 @@
 import type { CardTypeItem } from '../../model';
 import { dateStr, getHref, relativeUrl } from '../utils';
 
-export function parseJapaneseAsmr(doc: Document = document, pageUrl = location.href): CardTypeItem[] | undefined {
-    if (doc.querySelector('.plyr__poster') !== null) {
-        // 详情页面保留原有的链接点击拦截，不上报列表数据。
+function parseCategories(root: Document | Element, pageUrl: string): CardTypeItem['info'][number]['tag'] {
+    return Array.from(root.querySelectorAll<HTMLAnchorElement>('.post-meta-span.post-meta-span-category a'))
+        .map((a) => ({ label: a.textContent.trim(), url: relativeUrl(getHref(a, pageUrl), pageUrl) }))
+        .filter((tag) => !tag.label.includes('SFW') && !tag.label.includes('Requested'));
+}
+
+function parseJapaneseAsmrItem(doc: Document, pageUrl: string): CardTypeItem | undefined {
+    const paragraphs = Array.from(doc.querySelectorAll('.entry-content p'));
+    const key = paragraphs
+        .map((p) => p.textContent.match(/RJ Code:\s*(RJ\d+)\b/)?.[1])
+        .find(Boolean);
+    if (!key) return;
+
+    const tags = Array.from(doc.querySelectorAll<HTMLAnchorElement>('p.post-meta.post-tags a')).map((a) => {
+        const text = a.textContent.replace(/\s+/g, ' ').trim();
+        return {
+            text,
+            label: text.match(/【([^】]+)】/)?.[1].trim() || text,
+            url: relativeUrl(getHref(a, pageUrl), pageUrl),
+        };
+    });
+    const voices = (paragraphs.find((p) => /^\s*CV\s*[:：]/i.test(p.textContent))?.textContent ?? '')
+        .replace(/^\s*CV\s*[:：]\s*/i, '')
+        .split(/[,、，]/)
+        .map((name) => name.trim())
+        .filter(Boolean);
+    const cv = voices.map((name) => {
+        const tag = tags.find((tag) => tag.text.toLowerCase().includes(name.toLowerCase()));
+        if (!tag) return { label: name, url: '' };
+        return { label: tag.label, url: tag.url };
+    });
+
+    return {
+        key,
+        title: '',
+        type: 'item',
+        updateDate: dateStr(),
+        updateCount: 1,
+        cover: '',
+        info: [{
+            url: pageUrl,
+            tag: [
+                ...parseCategories(doc, pageUrl),
+                ...cv,
+            ],
+        }],
+    };
+}
+
+export function parseJapaneseAsmr(doc: Document = document, pageUrl = location.href): CardTypeItem[] | CardTypeItem | undefined {
+    if (doc.querySelector('#cleanp_audio') !== null) {
+        // 进入详情页面，拦截链接点击，解析详情数据
         doc.addEventListener('click', (event) => {
             if (event.target instanceof Element && event.target.matches('a')) {
                 event.preventDefault();
@@ -12,7 +61,7 @@ export function parseJapaneseAsmr(doc: Document = document, pageUrl = location.h
                 console.log('拦截到了动态生成的按钮点击！');
             }
         }, true);
-        return;
+        return parseJapaneseAsmrItem(doc, pageUrl);
     }
 
     const data: CardTypeItem[] = [];
@@ -42,9 +91,7 @@ export function parseJapaneseAsmr(doc: Document = document, pageUrl = location.h
             info: [{
                 url: getHref(link, pageUrl),
                 tag: [
-                    ...Array.from(item.querySelectorAll<HTMLAnchorElement>('.post-meta-span.post-meta-span-category a'))
-                        .map((a) => ({ label: a.textContent.trim(), url: relativeUrl(getHref(a, pageUrl), pageUrl) }))
-                        .filter((tag) => !tag.label.includes('SFW') && !tag.label.includes('Requested')),
+                    ...parseCategories(item, pageUrl),
                     ...cv,
                 ],
             }],

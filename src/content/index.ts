@@ -8,7 +8,7 @@ if (topWindow && window.self !== topWindow) {
         if (data === undefined) return;
 
         topWindow.postMessage({
-            type: 'PLANE_DATA_RESULT',
+            type: Array.isArray(data) ? 'PLANE_RECV_LIST' : 'PLANE_RECV_ITEM',
             data,
         }, '*');
     };

@@ -4,7 +4,6 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "test": "bun test",
     "dev": "bun run --parallel dev:app dev:content",
     "dev:app": "vite build --watch",
     "dev:content": "bun run build:content --watch --no-clear-screen",
