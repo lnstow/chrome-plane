@@ -1,12 +1,22 @@
-import type { CardTypeItem } from '../model'
+import type { CardType } from '../model'
+import { ListPreview } from './Card'
 
 interface RecentCardProps {
-    data: CardTypeItem
+    data: CardType
     imageSrcOverride?: string
     onClick: () => void
 }
 
 export function RecentCard({ data, imageSrcOverride, onClick }: RecentCardProps) {
+    if (data.type === 'list') {
+        return (
+            <button type="button" title={data.title} onClick={onClick}
+                className="relative w-full p-0 overflow-hidden rounded-md border border-gray-700 hover:border-gray-500">
+                <ListPreview list={data} imageSrcOverride={imageSrcOverride} />
+                <span className="absolute bottom-0 inset-x-0 truncate bg-gray-900/90 text-teal-300 py-1 px-2">{data.title}</span>
+            </button>
+        )
+    }
     const cover = imageSrcOverride ?? data.cover
     return (
         <button

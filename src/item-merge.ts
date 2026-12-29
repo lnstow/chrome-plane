@@ -63,6 +63,15 @@ export class Library implements LibraryData {
         return entry.type === 'item' ? this.items.get(entry.key) : this.lists.get(entry.key)
     }
 
+    // 窗口存续期间，双语别名可能让原来的署名列表并入另一张卡片。
+    listForPage(key: string, url: string) {
+        const list = this.lists.get(key)
+        if (list) return list
+        const kind = key.split(':', 1)[0]
+        const linked = this.byLink.get(kind + ':' + url)
+        return linked ? this.lists.get(linked) : undefined
+    }
+
     add({ type, key }: CardType) {
         const entry = { type, key }
         this.history = [entry, ...this.history.filter(other => !sameEntry(entry, other))]

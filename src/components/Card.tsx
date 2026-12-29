@@ -1,9 +1,23 @@
 import { Fragment } from 'react'
 import { Layers, X } from 'lucide-react'
 import type { Library } from '../item-merge'
-import type { CardType, CreditKind, CrossSiteList, ParsedItem, ParsedName } from '../model'
+import type { CardType, CardTypeList, CreditKind, CrossSiteList, ParsedItem, ParsedName } from '../model'
 
 export type Credit = CrossSiteList | { kind: CreditKind, parsed: ParsedName, siteId: string, cover?: string }
+
+export function ListPreview({ list, imageSrcOverride }: { list: CardTypeList, imageSrcOverride?: string }) {
+    return (
+        <div className="relative w-full aspect-[4/3] bg-gray-900 overflow-hidden flex items-center justify-center">
+            <Layers className="text-gray-500" />
+            {list.previewImgs.map((img, index) => (
+                <img key={index} src={imageSrcOverride ?? img} alt=""
+                    style={{ top: (14 + (index - (list.previewImgs.length - 1) / 2) * 9) + '%',
+                        left: (14 + (index - (list.previewImgs.length - 1) / 2) * 9) + '%' }}
+                    className="absolute object-cover w-[72%] h-[72%] rounded border border-gray-400 bg-gray-800 shadow-md" />
+            ))}
+        </div>
+    )
+}
 
 interface CardProps {
     data: CardType | ParsedItem
@@ -42,15 +56,7 @@ export function CardUI({ data, library, imageSrcOverride, onClick, onCopy, onCre
             onClick={onClick}
         >
             {list ? (
-                <div className="relative w-full aspect-[4/3] bg-gray-900 overflow-hidden flex items-center justify-center">
-                    <Layers className="text-gray-500" />
-                    {list.previewImgs.map((img, index) => (
-                        <img key={index} src={imageSrcOverride ?? img} alt=""
-                            style={{ top: (14 + (index - (list.previewImgs.length - 1) / 2) * 9) + '%',
-                                left: (14 + (index - (list.previewImgs.length - 1) / 2) * 9) + '%' }}
-                            className="absolute object-cover w-[72%] h-[72%] rounded border border-gray-400 bg-gray-800 shadow-md" />
-                    ))}
-                </div>
+                <ListPreview list={list} imageSrcOverride={imageSrcOverride} />
             ) : (
                 <div className="relative w-full aspect-[4/3] bg-gray-200 overflow-hidden">
                     {cover && <img src={cover} alt={title} className="absolute inset-0 object-contain w-full h-full" />}

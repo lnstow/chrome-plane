@@ -1,45 +1,38 @@
-import { useEffect, useState, forwardRef, useCallback, useRef, type ComponentPropsWithoutRef } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useLibrary } from './use-library'
 import { useExplorer } from './use-explorer'
 import type { Library } from './item-merge'
-import type { CardType, Source } from './model'
+import type { CardType, HistoryEntry, Source } from './model'
 import { getSite, searchUrl, sites, sourceChoices } from './sites'
 import { CardUI, type Credit } from './components/Card'
 import { RecentCard } from './components/RecentCard'
-import { IframeViewer } from './components/IframeViewer'
+import { FloatingViewer } from './components/FloatingViewer'
+import { ListPanel } from './components/ListPanel'
 import { VirtuosoGrid } from 'react-virtuoso'
-import { CopyMinus, Search } from 'lucide-react'
+import { CopyMinus, RefreshCw, Search } from 'lucide-react'
 
-const GridContainer = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>>(({ style, children, ...props }, ref) => {
-  return (
-    <div
-      ref={ref}
-      {...props}
-      style={{ ...style }}
-      className="grid grid-cols-3 gap-4 auto-rows-max"
-    >
-      {children}
-    </div>
-  );
-});
-GridContainer.displayName = 'GridContainer';
+type Destination = 'tab' | 'window'
 
-interface Viewer {
+interface Viewer extends HistoryEntry {
   url: string;
   order: number;
+  openCount: number;
   show: boolean;
-  key: string;
+}
+
+function viewerCard(library: Library, viewer: Viewer) {
+  return viewer.type === 'list' ? library.listForPage(viewer.key, viewer.url) : library.items.get(viewer.key)
 }
 
 function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
   const { library, commit, storageError } = useLibrary(db, initial)
-  const explorer = useExplorer(commit)
-  const { tabs, active, items, page, error, loading, loadMore } = explorer
+  const explorer = useExplorer()
+  const { tabs, active } = explorer
   const [query, setQuery] = useState('')
-  const [choice, setChoice] = useState<{ card: CardType, sources: Source[] }>()
+  const [choice, setChoice] = useState<{ card: CardType, sources: Source[], destination: Destination }>()
   const savedItems = library.history.flatMap(entry => library.get(entry) ?? [])
   const [activeRightTab, setActiveRightTab] = useState<'saved' | 'recent'>('saved');
-  const [{ viewers }, setViewerState] = useState<{ viewers: Viewer[], viewerOrderCounter: number }>({
+  const [{ viewers: openWindows }, setViewerState] = useState<{ viewers: Viewer[], viewerOrderCounter: number }>({
     viewers: [],
     viewerOrderCounter: 0,
   });
@@ -50,7 +43,11 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
     ? chrome.runtime.getURL('test.jpg')
     : undefined;
   const activeSite = sites.find(site => site.id === active.siteId)!
-  const recentViewers = [...viewers].sort((a, b) => b.order - a.order);
+  const viewers = openWindows.flatMap(viewer => {
+    const card = viewerCard(library, viewer)
+    return card ? [{ ...viewer, card }] : []
+  })
+  const recentViewers = [...viewers].sort((a, b) => b.order - a.order)
 
   const updateViewers = useCallback((update: (prev: Viewer[], order: number) => Viewer[], increaseOrder = false) => {
     setViewerState(prev => {
@@ -122,39 +119,44 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
     if (title) explorer.submit(url, title)
   }
 
-  function showViewer(key: string, url: string) {
+  function showViewer({ type, key }: HistoryEntry, url: string) {
     updateViewers((prev, order) => {
       if (prev.some(v => v.url === url)) {
-        return prev.map(v => v.url === url ? { ...v, show: true, order } : v)
+        return prev.map(v => v.url === url ? { ...v, type, key, show: true, order, openCount: v.openCount + 1 } : v)
       }
       const next = [...prev]
       if (next.length >= 20) {
         const oldest = next.reduce((a, b) => a.order < b.order ? a : b)
         next.splice(next.indexOf(oldest), 1)
       }
-      return [...next, { key, url, order, show: true }]
+      return [...next, { type, key, url, order, show: true, openCount: 1 }]
     }, true)
   }
 
-  function openSource(card: CardType, source: Source) {
+  function openSource(card: CardType, source: Source, destination: Destination) {
     setChoice(undefined)
-    if (card.type === 'item') {
-      commit(draft => draft.viewed(card.key))
-      showViewer(card.key, source.url)
-    } else {
+    if (card.type === 'list' && destination === 'tab') {
       explorer.openList(card, source.url)
+      return
     }
+    if (card.type === 'item') commit(draft => draft.viewed(card.key))
+    showViewer(card, source.url)
   }
 
-  function openCard(card: CardType) {
+  function openCard(card: CardType, destination: Destination = 'window', siteId = active.siteId) {
     const sources = card.type === 'list' && card.kind === 'site'
-      ? [card.source] : sourceChoices(card.sources, active.siteId)
+      ? [card.source] : sourceChoices(card.sources, siteId)
     if (!sources.length) return showToast('暂无列表链接，打开相关作品详情后可补全')
-    if (sources.length > 1) return setChoice({ card, sources })
-    openSource(card, sources[0])
+    if (sources.length > 1) return setChoice({ card, sources, destination })
+    openSource(card, sources[0], destination)
   }
 
-  function openCredit(credit: Credit) {
+  function removeCard(card: HistoryEntry) {
+    commit(draft => draft.remove(card))
+    updateViewers(prev => prev.filter(v => v.type !== card.type || viewerCard(library, v)?.key !== card.key))
+  }
+
+  function openCredit(credit: Credit, destination: Destination, siteId = active.siteId) {
     const list = commit(draft => {
       const list = 'parsed' in credit
         ? draft.resolve(credit.kind, credit.parsed, credit.siteId, credit.cover)
@@ -162,10 +164,10 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
       draft.add(list)
       return list
     })
-    openCard(list)
+    openCard(list, destination, siteId)
   }
 
-  const handleFocusIframe = useCallback((url: string) => {
+  const handleFocusViewer = useCallback((url: string) => {
     updateViewers((prev, currentOrder) => prev.map(v => v.url === url ? { ...v, order: currentOrder } : v), true);
   }, [updateViewers]);
 
@@ -175,16 +177,6 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
       return prev.map(viewer => ({ ...viewer, show }));
     });
   }, [updateViewers]);
-
-  const handleJumpPage = () => {
-    const input = prompt('请输入要跳转的页码:', String(page));
-    if (input) {
-      const target = parseInt(input, 10);
-      if (!isNaN(target) && target > 0) {
-        void explorer.jump(target);
-      }
-    }
-  };
 
   return (
     <div className="flex h-screen w-screen bg-gray-900 text-gray-200 overflow-hidden text-sm">
@@ -207,7 +199,7 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
           <div role="dialog" aria-label="选择来源" className="flex flex-col gap-2 p-4 rounded-lg bg-gray-800 max-w-lg" onClick={e => e.stopPropagation()}>
             <strong>选择来源</strong>
             {choice.sources.map(source => (
-              <button key={source.url} className="text-left break-all" onClick={() => openSource(choice.card, source)}>
+              <button key={source.url} className="text-left break-all" onClick={() => openSource(choice.card, source, choice.destination)}>
                 {getSite(source.url)?.title} · {new URL(source.url).pathname}
               </button>
             ))}
@@ -229,7 +221,7 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
               }`}
             >
               {tab.listKey && <span className="mr-1 text-xs text-gray-400">{new URL(tab.url).hostname} ·</span>}
-              <span className="max-w-42 truncate" title={tab.title}>{(tab.listKey && library.lists.get(tab.listKey)?.title) || tab.title}</span>
+              <span className="max-w-42 truncate" title={tab.title}>{(tab.listKey && library.listForPage(tab.listKey, tab.url)?.title) || tab.title}</span>
               {tab.listKey && (
                 <span
                   className="ml-2 w-4 h-4 flex items-center justify-center rounded hover:bg-gray-500 text-gray-400 hover:text-white transition-colors"
@@ -256,48 +248,20 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
           const keyword = query.trim()
           if (keyword) explorer.submit(searchUrl(activeSite, keyword), '搜索「' + keyword + '」')
         }}>
+          <button type="button" onClick={explorer.refresh} className="flex items-center justify-center h-9 w-9 p-0 bg-gray-700 hover:bg-gray-600" title="刷新当前列表">
+            <RefreshCw size={15} />
+          </button>
           <input type="search" className="min-w-0 flex-1 bg-gray-800 rounded-md px-3 h-9 text-sm border border-gray-700 focus:border-teal-500 outline-none"
             placeholder={'搜索 ' + activeSite.title} aria-label="搜索当前网站" value={query} onChange={event => setQuery(event.target.value)} />
           <button type="submit" className="flex gap-2 items-center px-3 h-9 bg-gray-700 hover:bg-gray-600" title="搜索"><Search size={15} />搜索</button>
         </form>
-        <div className="flex-1 min-h-0 p-4 relative">
-          {loading && items.length === 0 && <div className="text-gray-400 absolute inset-0 flex items-center justify-center">加载中... (正在后台打开页面解析)</div>}
-          {error && items.length === 0 && <button className="absolute inset-0 z-1 m-auto h-fit text-red-400" onClick={explorer.retry}>{error}，点击重试</button>}
-          {!loading && !error && items.length === 0 && (
-            <div className="text-gray-500 absolute inset-0 flex items-center justify-center">暂无数据</div>
-          )}
-
-          <VirtuosoGrid
-            key={explorer.gridKey}
-            style={{ height: '100%' }}
-            data={items}
-            rangeChanged={({ endIndex }) => {
-              if (items.length && endIndex >= items.length - 1 && !error) loadMore()
-            }}
-            components={{
-              List: GridContainer,
-              Footer: () => (
-                <div className="w-full col-span-3 pb-4">
-                  {loading && items.length > 0 && <div className="text-center text-gray-400">正在加载下一页...</div>}
-                  {error && items.length > 0 && <div className="text-center text-red-400 cursor-pointer" onClick={loadMore}>加载失败，点击重试: {error}</div>}
-                </div>
-              )
-            }}
-            itemContent={(index, item) => (
-              <CardUI key={item.rj + index} data={item} library={library} imageSrcOverride={testImageUrl}
-                onClick={() => commit(draft => draft.merge(item, true))} onCredit={openCredit} onCopy={handleCopy} />
-            )}
-          />
+        <div className="flex-1 min-h-0 relative">
+          {tabs.filter(tab => tab.visited).map(tab => (
+            <ListPanel key={tab.id + ':' + tab.revision} url={tab.url} listKey={tab.listKey} submission={tab.submission}
+              visible={active.id === tab.id} library={library} commit={commit} imageSrcOverride={testImageUrl}
+              onCredit={credit => openCredit(credit, 'tab')} onCopy={handleCopy} />
+          ))}
         </div>
-
-        {/* 悬浮页码按钮 */}
-        <button
-          onClick={handleJumpPage}
-          className="absolute bottom-6 right-6 w-12 h-12 bg-blue-600 rounded-full flex items-center justify-center shadow-lg hover:bg-blue-500 transition-colors z-10 font-bold cursor-pointer"
-          title="跳转页码"
-        >
-          {page}
-        </button>
       </div>
 
       {/* 右侧列表 */}
@@ -338,8 +302,8 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
               <div className="h-full overflow-y-auto">
                 <div className="grid grid-cols-3 gap-4 auto-rows-max">
                   {recentViewers.map(viewer => (
-                    <RecentCard key={viewer.url} data={library.items.get(viewer.key)!} imageSrcOverride={testImageUrl}
-                      onClick={() => showViewer(viewer.key, viewer.url)} />
+                    <RecentCard key={viewer.url} data={viewer.card} imageSrcOverride={testImageUrl}
+                      onClick={() => showViewer(viewer, viewer.url)} />
                   ))}
                 </div>
               </div>
@@ -350,33 +314,35 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
             <VirtuosoGrid
               style={{ height: '100%' }}
               data={savedItems}
-              components={{
-                List: GridContainer,
-              }}
+              listClassName="grid grid-cols-3 gap-4 auto-rows-max"
               itemContent={(_, item) => (
                 <CardUI key={item.key} data={item} library={library} imageSrcOverride={testImageUrl} onClick={() => openCard(item)}
-                  onCredit={openCredit} onCopy={handleCopy} onRemove={() => commit(draft => draft.remove(item))} />
+                  onCredit={credit => openCredit(credit, 'window')} onCopy={handleCopy} onRemove={() => removeCard(item)} />
               )}
             />
           )}
         </div>
       </div>
 
-      {viewers.map((v) => (
-        <IframeViewer
+      {viewers.map(v => (
+        <FloatingViewer
           key={v.url}
+          title={v.type === 'list' ? v.card.title : undefined}
           url={v.url}
           index={v.order}
           show={v.show}
           onCopy={handleCopy}
-          onFocus={() => handleFocusIframe(v.url)}
-          onDelete={() => {
-            commit(draft => draft.remove({ type: 'item', key: v.key }))
-            updateViewers(prev => prev.filter(u => u.key !== v.key))
-          }}
+          onFocus={() => handleFocusViewer(v.url)}
+          onDelete={() => removeCard(v.card)}
           onMinimize={() => updateViewers(prev => prev.map(u => u.url === v.url ? { ...u, show: false } : u))}
           onClose={() => updateViewers(prev => prev.filter(u => u.url !== v.url))}
-        />
+        >
+          {v.type === 'list' ? (
+            <ListPanel url={v.url} listKey={v.key} visible={v.show} openCount={v.openCount}
+              library={library} commit={commit} imageSrcOverride={testImageUrl}
+              onCredit={credit => openCredit(credit, 'window', getSite(v.url)?.id)} onCopy={handleCopy} />
+          ) : null}
+        </FloatingViewer>
       ))}
     </div>
   )

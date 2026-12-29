@@ -2,8 +2,8 @@ import type { Source, SiteList } from './model'
 
 export const sites = [
     { id: 'japaneseasmr', title: 'JapaneseASMR', url: 'https://japaneseasmr.com/' },
-    { id: 'asmrOne', title: 'ASMR Online', url: 'https://asmr.one/works' },
     { id: 'asmr18', title: 'ASMR+18', url: 'https://asmr18.fans/' },
+    { id: 'asmrOne', title: 'ASMR Online', url: 'https://asmr.one/works' },
 ]
 
 export function getSite(url: string) {

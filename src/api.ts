@@ -62,7 +62,7 @@ export const api = {
         return () => window.removeEventListener('message', handleMessage)
     },
 
-    getList(url: string, signal: AbortSignal): Promise<PageResult> {
+    getList(url: string, signal: AbortSignal, container: HTMLElement): Promise<PageResult> {
         return new Promise((resolve, reject) => {
             if (!getSite(url)) return reject(new Error('暂不支持该站点'))
             signal.throwIfAborted()
@@ -72,9 +72,9 @@ export const api = {
             frame.name = 'plane-list'
             frame.tabIndex = -1
             Object.assign(frame.style, {
-                position: 'fixed', left: '0', top: '0', width: '1920px', height: height + 'px',
+                position: 'absolute', left: '0', top: '0', width: '1920px', height: height + 'px',
                 opacity: '0', pointerEvents: 'none', transformOrigin: 'top left', zIndex: '10000',
-                scale: String(Math.min(1, innerWidth / 1920, innerHeight / height)),
+                scale: String(Math.min(1, container.clientWidth / 1920, container.clientHeight / height)),
             })
             frame.sandbox = 'allow-scripts allow-same-origin allow-forms'
             const clear = (result?: PageResult, error?: string) => {
@@ -90,7 +90,8 @@ export const api = {
             pending.set(frame, { clear })
             signal.addEventListener('abort', abort, { once: true })
             frame.src = url
-            document.body.appendChild(frame)
+            // 站点要求验证时只在所属列表显示，不遮挡其他 Tab 或窗口。
+            container.appendChild(frame)
         })
     },
 }

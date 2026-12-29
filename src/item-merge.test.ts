@@ -79,6 +79,20 @@ test('同站同名但入口不同的声优不能仅凭姓名合并', () => {
     expect(lib.lookup('cv', { name: 'X' }, 'asmrOne')).toBeUndefined()
 })
 
+test('列表浮窗打开后发生别名合并，仍可用原来源找到当前卡片', () => {
+    const lib = new Library()
+    const english = lib.resolve('cv', { name: 'Sakurane Non', url: detail.cv[0].url }, a.source.siteId)
+    const japanese = lib.resolve('cv', b.cv![0], b.source.siteId)
+    const url = japanese.sources[0].url
+    lib.add(japanese)
+    lib.resolve('cv', detail.cv[0], a.source.siteId)
+    const restored = new Library(lib)
+    expect(restored.lists.has(japanese.key)).toBe(false)
+    expect(restored.listForPage(japanese.key, url)?.key).toBe(english.key)
+    expect(restored.history).toEqual([{ type: 'list', key: english.key }])
+    expect(restored.listForPage('site:asmrOne:' + url, url)).toBeUndefined()
+})
+
 test('清单按数组顺序保存，只有加入操作置顶，预览只用前三张有效封面', () => {
     const lib = new Library()
     const list = siteList('https://asmr18.fans/?s=rj', '搜索')
