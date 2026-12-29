@@ -1,101 +1,51 @@
-import type { CardTypeItem } from '../../model';
-import { dateStr, getHref, relativeUrl } from '../utils';
+import { normalizeName, normalizeRj, type ParsedItem, type ParsedName } from '../../model'
+import { clean, getHref, imageUrl, parseLinks } from '../utils'
 
-function parseCategories(root: Document | Element, pageUrl: string): CardTypeItem['info'][number]['tag'] {
-    return Array.from(root.querySelectorAll<HTMLAnchorElement>('.post-meta-span.post-meta-span-category a'))
-        .map((a) => ({ label: a.textContent.trim(), url: relativeUrl(getHref(a, pageUrl), pageUrl) }))
-        .filter((tag) => !tag.label.includes('SFW') && !tag.label.includes('Requested'));
+function circles(root: Document | Element, pageUrl: string) {
+    return parseLinks(root.querySelectorAll('.post-meta-span-category a'), pageUrl)
+        .filter(entry => !/^(?:n?sfw|requested)\b/i.test(entry.name) && !entry.url?.includes('/category/rating/'))
 }
 
-function parseJapaneseAsmrItem(doc: Document, pageUrl: string): CardTypeItem | undefined {
-    const paragraphs = Array.from(doc.querySelectorAll('.entry-content p'));
-    const key = paragraphs
-        .map((p) => p.textContent.match(/RJ Code:\s*(RJ\d+)\b/)?.[1])
-        .find(Boolean);
-    if (!key) return;
+function parseVoices(root: Document | Element, pageUrl: string): ParsedName[] {
+    const labels = [...root.querySelectorAll('p')].map(p => clean(p.textContent))
+        .filter(text => /^cv\s*[:：]/i.test(text))
+        .flatMap(text => text.replace(/^cv\s*[:：]\s*/i, '').split(/[,、，]/))
+        .map(clean).filter(Boolean)
 
-    const tags = Array.from(doc.querySelectorAll<HTMLAnchorElement>('p.post-meta.post-tags a')).map((a) => {
-        const text = a.textContent.replace(/\s+/g, ' ').trim();
-        return {
-            text,
-            label: text.match(/【([^】]+)】/)?.[1].trim() || text,
-            url: relativeUrl(getHref(a, pageUrl), pageUrl),
-        };
-    });
-    const voices = (paragraphs.find((p) => /^\s*CV\s*[:：]/i.test(p.textContent))?.textContent ?? '')
-        .replace(/^\s*CV\s*[:：]\s*/i, '')
-        .split(/[,、，]/)
-        .map((name) => name.trim())
-        .filter(Boolean);
-    const cv = voices.map((name) => {
-        const tag = tags.find((tag) => tag.text.toLowerCase().includes(name.toLowerCase()));
-        if (!tag) return { label: name, url: '' };
-        return { label: tag.label, url: tag.url };
-    });
+    const tags = parseLinks(root.querySelectorAll('p.post-tags a'), pageUrl).map(tag => {
+        const label = tag.name.replace(/^cv\s*[:：]\s*/i, '')
+        const pair = label.match(/^(.+?)\s*【([^】]+)】$/)
+        return { name: clean(pair?.[2] ?? label), alias: clean(pair?.[1]), url: tag.url }
+    })
+    return labels.map(label => {
+        const matches = tags.filter(tag => [tag.name, tag.alias].some(part => normalizeName(part) === normalizeName(label)))
+        if (matches.length !== 1) return { name: label }
+        const { name, alias, url } = matches[0]
+        return { name, ...(alias && { aliases: [alias] }), ...(url && { url }) }
+    })
+}
 
+function parseEntry(root: Document | Element, pageUrl: string, detail: boolean): ParsedItem | undefined {
+    const titleElement = root.querySelector(detail ? 'h1.page-title' : '.entry-title a')
+    const url = detail ? pageUrl : getHref(titleElement, pageUrl)
+    const text = [...root.querySelectorAll(detail ? '.entry-content p' : 'p')].map(p => p.textContent).join('\n')
+    const rj = normalizeRj(text.match(/RJ Code\s*[:：]\s*(RJ\d+)\b/i)?.[1] ?? text.match(/\[(RJ\d+)\]/i)?.[1] ?? '')
+    if (!url || !rj) return
+    const title = clean(titleElement?.textContent)
+    const cover = imageUrl(root.querySelector(detail ? '#img_cover_thumbnail img, .entry-content img.lazy' : 'img.lazy, .op-square img'), pageUrl)
     return {
-        key,
-        title: '',
-        type: 'item',
-        updateDate: dateStr(),
-        updateCount: 1,
-        cover: '',
-        info: [{
-            url: pageUrl,
-            tag: [
-                ...parseCategories(doc, pageUrl),
-                ...cv,
-            ],
-        }],
-    };
+        rj, source: { siteId: 'japaneseasmr', url },
+        ...(title && { title }), ...(cover && { cover }),
+        circle: circles(root, pageUrl), cv: parseVoices(root, pageUrl),
+    }
 }
 
-export function parseJapaneseAsmr(doc: Document = document, pageUrl = location.href): CardTypeItem[] | CardTypeItem | undefined {
-    if (doc.querySelector('#cleanp_audio') !== null) {
-        // 进入详情页面，拦截链接点击，解析详情数据
-        doc.addEventListener('click', (event) => {
-            if (event.target instanceof Element && event.target.matches('a')) {
-                event.preventDefault();
-                event.stopPropagation();
-                event.stopImmediatePropagation();
-                console.log('拦截到了动态生成的按钮点击！');
-            }
-        }, true);
-        return parseJapaneseAsmrItem(doc, pageUrl);
+export function parseJapaneseAsmr(doc: Document, pageUrl: string) {
+    if (doc.querySelector('#cleanp_audio, .entry-content')) {
+        const entry = parseEntry(doc, pageUrl, true)
+        if (entry) return entry
     }
-
-    const data: CardTypeItem[] = [];
-    const list = doc.querySelectorAll('div.entry-preview-wrapper.clearfix');
-    list.forEach((item) => {
-        let cv: CardTypeItem['info'][number]['tag'] = [];
-        let rj = '';
-        item.querySelectorAll('p').forEach((p) => {
-            if (p.textContent.includes('CV: ')) {
-                cv = p.textContent.substring(4).split(', ').map((label) => ({ label, url: '' }));
-            }
-            const rjMatch = p.textContent.match(/\[(RJ\d+)\]/)
-                ?? p.textContent.match(/RJ Code:\s*(RJ\d+)\b/);
-            if (rjMatch) {
-                rj = rjMatch[1];
-            }
-        });
-
-        const link = item.querySelector<HTMLAnchorElement>('.entry-title > a')!;
-        data.push({
-            key: rj,
-            title: '',
-            type: 'item',
-            updateDate: dateStr(),
-            updateCount: 1,
-            cover: item.querySelector('img.lazy')!.getAttribute('data-src')!,
-            info: [{
-                url: getHref(link, pageUrl),
-                tag: [
-                    ...parseCategories(item, pageUrl),
-                    ...cv,
-                ],
-            }],
-        });
-    });
-    return data;
+    const cards = [...doc.querySelectorAll('.entry-preview-wrapper')]
+    if (!cards.length && !doc.querySelector('.site-archive-posts, .no-results, .search-no-results')) return
+    return cards.flatMap(card => parseEntry(card, pageUrl, false) ?? [])
 }

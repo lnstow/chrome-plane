@@ -1,29 +1,35 @@
 {
-	"key": "RJ359488",
-	"title": "",
-	"type": "item",
-	"cover": "",
-	"info": [
-		{
-			"url": "https://japaneseasmr.com/56871/",
-			"tag": [
-				{
-					"label": "Delphinapterus leucas",
-					"url": "/category/delphinapterus-leucas/"
-				},
-				{
-					"label": "シロイルカ",
-					"url": "/category/シロイルカ/"
-				},
-				{
-					"label": "柚木つばめ",
-					"url": "/tag/tsubame-yuzuki/"
-				},
-				{
-					"label": "秋野かえで",
-					"url": "/tag/kaede-akino/"
-				}
-			]
-		}
-	]
+    "rj": "RJ359488",
+    "source": {
+        "siteId": "japaneseasmr",
+        "url": "https://japaneseasmr.com/56871/"
+    },
+    "title": "【レンタルおま〇こ】性常識崩壊世界【フォーリーサウンド】",
+    "cover": "https://pic.weeabo0.xyz/RJ359488_img_main.jpg",
+    "circle": [
+        {
+            "name": "Delphinapterus leucas",
+            "url": "https://japaneseasmr.com/category/delphinapterus-leucas/"
+        },
+        {
+            "name": "シロイルカ",
+            "url": "https://japaneseasmr.com/category/%e3%82%b7%e3%83%ad%e3%82%a4%e3%83%ab%e3%82%ab/"
+        }
+    ],
+    "cv": [
+        {
+            "name": "柚木つばめ",
+            "aliases": [
+                "Tsubame Yuzuki"
+            ],
+            "url": "https://japaneseasmr.com/tag/tsubame-yuzuki/"
+        },
+        {
+            "name": "秋野かえで",
+            "aliases": [
+                "Kaede Akino"
+            ],
+            "url": "https://japaneseasmr.com/tag/kaede-akino/"
+        }
+    ]
 }

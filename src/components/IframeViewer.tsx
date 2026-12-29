@@ -56,7 +56,7 @@ export const IframeViewer: React.FC<IframeViewerProps> = ({ url, index, show, on
     >
       <div className="h-9 bg-gray-900 flex justify-between items-center pl-6 cursor-move rnd-drag-handle border-b border-gray-700 rounded-t-md">
         <span
-          className="min-w-0 flex-initial pr-16 text-gray-300 text-xs truncate cursor-pointer hover:text-white transition-colors"
+          className="min-w-0 flex-initial pr-12 text-gray-300 text-xs truncate cursor-pointer hover:text-white transition-colors"
           title="点击复制链接"
           onClick={() => onCopy(url)}
         >

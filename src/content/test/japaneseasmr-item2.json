@@ -1,33 +1,36 @@
 {
-	"key": "RJ01728011",
-	"title": "",
-	"type": "item",
-	"cover": "",
-	"info": [
-		{
-			"url": "https://japaneseasmr.com/151343/",
-			"tag": [
-				{
-					"label": "Circle",
-					"url": "/category/circle/"
-				},
-				{
-					"label": "声優二",
-					"url": "/tag/second/"
-				},
-				{
-					"label": "声優一",
-					"url": "/tag/first/"
-				},
-				{
-					"label": "CV: Plain Voice",
-					"url": "/tag/plain-voice/"
-				},
-				{
-					"label": "Unknown Voice",
-					"url": ""
-				}
-			]
-		}
-	]
+    "rj": "RJ01728011",
+    "source": {
+        "siteId": "japaneseasmr",
+        "url": "https://japaneseasmr.com/151343/"
+    },
+    "circle": [
+        {
+            "name": "Circle",
+            "url": "https://japaneseasmr.com/category/circle/"
+        }
+    ],
+    "cv": [
+        {
+            "name": "声優二",
+            "aliases": [
+                "Second Voice"
+            ],
+            "url": "https://japaneseasmr.com/tag/second/"
+        },
+        {
+            "name": "声優一",
+            "aliases": [
+                "First Voice"
+            ],
+            "url": "https://japaneseasmr.com/tag/first/"
+        },
+        {
+            "name": "Plain Voice",
+            "url": "https://japaneseasmr.com/tag/plain-voice/"
+        },
+        {
+            "name": "Unknown Voice"
+        }
+    ]
 }

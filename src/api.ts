@@ -1,98 +1,96 @@
-import type { CardType, CardTypeItem } from './model';
+import { normalizeRj, type ParsedItem, type ParsedName } from './model'
+import { getSite } from './sites'
 
-interface RequestContext {
-    clear: (data?: CardType[]) => void;
+export interface PageResult {
+    items: ParsedItem[]
+    hasNext: boolean
 }
 
-// 统一管理所有发出去的请求
-const pendingRequests = new Map<HTMLIFrameElement, RequestContext>();
+interface RequestContext {
+    clear: (result?: PageResult, error?: string) => void
+}
+
+const pending = new Map<HTMLIFrameElement, RequestContext>()
+
+function validName(value: ParsedName, origin: string) {
+    return typeof value?.name === 'string' && !!value.name.trim()
+        && (value.url === undefined || (typeof value.url === 'string' && URL.parse(value.url)?.origin === origin))
+        && (value.aliases === undefined || (Array.isArray(value.aliases) && value.aliases.every(alias => typeof alias === 'string')))
+}
+
+function validItem(item: ParsedItem, origin: string) {
+    return typeof item?.rj === 'string' && !!normalizeRj(item.rj) && normalizeRj(item.rj) === item.rj
+        && typeof item.source?.url === 'string' && URL.parse(item.source.url)?.origin === origin
+        && item.source.siteId === getSite(origin)?.id
+        && (item.title === undefined || typeof item.title === 'string')
+        && (item.cover === undefined || (typeof item.cover === 'string' && /^https?:$/.test(URL.parse(item.cover)?.protocol ?? '')))
+        && [item.circle, item.cv].every(group => group === undefined
+            || (Array.isArray(group) && group.every(name => validName(name, origin))))
+}
 
 export const api = {
-    init: (onItem: (item: CardTypeItem) => void) => {
-        const findIframe = (event: MessageEvent) => {
-            for (const kv of pendingRequests) {
-                if (kv[0].contentWindow === event.source) {
-                    return kv
-                }
+    init(onItem: (item: ParsedItem, viewerUrl: string) => void) {
+        function handleMessage(event: MessageEvent) {
+            if (!event.source || typeof event.data?.type !== 'string' || !event.data.type.startsWith('PLANE_') || !getSite(event.origin)) return
+            const frame = [...document.querySelectorAll<HTMLIFrameElement>('iframe')]
+                .find(el => el.contentWindow === event.source)
+            if (!frame || new URL(frame.src).origin !== event.origin) return
+            const request = pending.get(frame)
+            const { type, data } = event.data
+            switch (type) {
+                case 'PLANE_IFRAME_CLOUDFLARE':
+                    if (request) Object.assign(frame.style, { opacity: '1', pointerEvents: 'auto' })
+                    break
+                case 'PLANE_IFRAME_READY':
+                    frame.contentWindow?.postMessage({ type: 'PLANE_REQUEST_DATA' }, event.origin)
+                    break
+                case 'PLANE_RECV_LIST':
+                    if (!request) return
+                    if (Array.isArray(data?.items) && data.items.every((item: ParsedItem) => validItem(item, event.origin))) {
+                        request.clear({ items: data.items, hasNext: data.hasNext === true })
+                    } else request.clear(undefined, '站点返回的列表格式不正确')
+                    break
+                case 'PLANE_RECV_ITEM':
+                    if (request) request.clear(undefined, '这是作品详情页，请输入列表地址')
+                    else if (frame.title === 'viewer' && validItem(data, event.origin)) onItem(data, frame.src)
+                    break
+                case 'PLANE_PARSE_FAILED':
+                    request?.clear(undefined, '无法识别列表，请检查站点页面')
             }
-            return null
         }
-        // 共享的全局监听器
-        const handleMessage = (event: MessageEvent) => {
-            if (!event.data) return;
-            const type = event.data.type;
-            const data = event.data.data;
-            console.log("host recv", type)
-
-            // 需要显示iframe页面，等待用户通过验证
-            if (type === 'PLANE_IFRAME_CLOUDFLARE') {
-                const kv = findIframe(event)
-                if (kv) kv[0].style.top = "0px"
-                return
-            }
-
-            // 收到 iframe 中 content.js 准备就绪的握手通知
-            if (type === 'PLANE_IFRAME_READY') {
-
-                // 通过发送方 event.source 发出事件
-                event.source?.postMessage({
-                    type: 'PLANE_REQUEST_DATA',
-                }, { targetOrigin: '*' });
-                return;
-            }
-
-            // 收到列表解析数据，结束对应的后台请求。
-            if (type === 'PLANE_RECV_LIST') {
-                const kv = findIframe(event)
-                if (kv) kv[1].clear(data)
-                return
-            }
-
-            // 详情来自观看窗口，只更新已有作品，不结束列表请求。
-            if (type === 'PLANE_RECV_ITEM') {
-                onItem(data);
-            }
-        };
-        window.addEventListener('message', handleMessage);
-        return () => window.removeEventListener('message', handleMessage);
+        window.addEventListener('message', handleMessage)
+        return () => window.removeEventListener('message', handleMessage)
     },
-    /**
-     * 在后台通过 iframe 加载指定的 url，获取解析后的卡片列表
-     */
-    getList: (url: string): Promise<CardType[]> => {
+
+    getList(url: string, signal: AbortSignal): Promise<PageResult> {
         return new Promise((resolve, reject) => {
-
-            const iframe = document.createElement('iframe');
-            // iframe.style.display = 'none';
-            iframe.style.position = 'absolute';
-            iframe.style.left = '0px';
-            iframe.style.top = '9999px';
-            iframe.style.width = "1920px";
-            iframe.style.height = "1080px";
-            iframe.style.scale = "0.5";
-            iframe.sandbox = "allow-scripts allow-same-origin allow-forms";
-
-            // 超时处理
-            const clear = (data?: CardType[]) => {
-                pendingRequests.delete(iframe);
-                clearTimeout(timeout);
-                if (iframe.parentNode) {
-                    iframe.src = "about:blank";
-                    iframe.parentNode.removeChild(iframe);
-                }
-                if (data) resolve(data);
-                else reject(new Error(`Timeout fetching data from ${url}`));
+            if (!getSite(url)) return reject(new Error('暂不支持该站点'))
+            signal.throwIfAborted()
+            const frame = document.createElement('iframe')
+            // 为动态站点预留整页卡片的渲染空间，避免只解析到首屏。
+            const height = getSite(url)?.id === 'asmrOne' ? 3600 : 1080
+            frame.name = 'plane-list'
+            frame.tabIndex = -1
+            Object.assign(frame.style, {
+                position: 'fixed', left: '0', top: '0', width: '1920px', height: height + 'px',
+                opacity: '0', pointerEvents: 'none', transformOrigin: 'top left', zIndex: '10000',
+                scale: String(Math.min(1, innerWidth / 1920, innerHeight / height)),
+            })
+            frame.sandbox = 'allow-scripts allow-same-origin allow-forms'
+            const clear = (result?: PageResult, error?: string) => {
+                pending.delete(frame)
+                clearTimeout(timer)
+                signal.removeEventListener('abort', abort)
+                frame.remove()
+                if (result) resolve(result)
+                else reject(new Error(error || '加载列表超时，请重试'))
             }
-            const timeout = window.setTimeout(() => { clear(); }, 22000);
-
-            // 加入全局请求管理池
-            pendingRequests.set(iframe, {
-                clear,
-            });
-
-            // 先挂载 iframe，才能拿到 contentWindow，再开始加载 url
-            document.body.appendChild(iframe);
-            iframe.src = url;
-        });
-    }
+            const abort = () => clear(undefined, '已取消请求')
+            const timer = window.setTimeout(clear, 30000)
+            pending.set(frame, { clear })
+            signal.addEventListener('abort', abort, { once: true })
+            frame.src = url
+            document.body.appendChild(frame)
+        })
+    },
 }

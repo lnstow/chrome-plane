@@ -1,12 +1,14 @@
 import { useEffect, useState, forwardRef, useCallback, useRef, type ComponentPropsWithoutRef } from 'react'
-import { api } from './api'
-import { cardTypeIsItem, type CardType } from './model'
-import { updateItem } from './item-merge'
-import { CardUI } from './components/Card'
+import { useLibrary } from './use-library'
+import { useExplorer } from './use-explorer'
+import type { Library } from './item-merge'
+import type { CardType, Source } from './model'
+import { getSite, searchUrl, sites, sourceChoices } from './sites'
+import { CardUI, type Credit } from './components/Card'
 import { RecentCard } from './components/RecentCard'
 import { IframeViewer } from './components/IframeViewer'
 import { VirtuosoGrid } from 'react-virtuoso'
-import { CopyMinus } from 'lucide-react'
+import { CopyMinus, Search } from 'lucide-react'
 
 const GridContainer = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>>(({ style, children, ...props }, ref) => {
   return (
@@ -22,34 +24,21 @@ const GridContainer = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>
 });
 GridContainer.displayName = 'GridContainer';
 
-interface TabInfo {
-  id: string;
-  title: string;
-  url: string;
-  closable: boolean;
-}
-
 interface Viewer {
   url: string;
   order: number;
   show: boolean;
   key: string;
-  card: CardType;
 }
 
-function App() {
-  const [tabs, setTabs] = useState<TabInfo[]>([
-    { id: 'japaneseasmr', title: 'JapaneseASMR', url: 'https://japaneseasmr.com', closable: false }
-  ]);
-  const [activeTabId, setActiveTabId] = useState<string>('japaneseasmr');
-  const [items, setItems] = useState<CardType[]>([]);
-  const [savedItems, setSavedItems] = useState<CardType[]>([]);
+function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
+  const { library, commit, storageError } = useLibrary(db, initial)
+  const explorer = useExplorer(commit)
+  const { tabs, active, items, page, error, loading, loadMore } = explorer
+  const [query, setQuery] = useState('')
+  const [choice, setChoice] = useState<{ card: CardType, sources: Source[] }>()
+  const savedItems = library.history.flatMap(entry => library.get(entry) ?? [])
   const [activeRightTab, setActiveRightTab] = useState<'saved' | 'recent'>('saved');
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string>('');
-  const [page, setPage] = useState(1);
-  const [exploreGridKey, setExploreGridKey] = useState(0);
   const [{ viewers }, setViewerState] = useState<{ viewers: Viewer[], viewerOrderCounter: number }>({
     viewers: [],
     viewerOrderCounter: 0,
@@ -57,11 +46,10 @@ function App() {
   const [ruleset2Enabled, setRuleset2Enabled] = useState(false);
   const [toastText, setToastText] = useState('');
   const toastTimeout = useRef<number | undefined>(undefined);
-  const currentRequestId = useRef(0);
   const testImageUrl = ruleset2Enabled && typeof chrome !== 'undefined'
     ? chrome.runtime.getURL('test.jpg')
     : undefined;
-  const activeTab = tabs.find(tab => tab.id === activeTabId);
+  const activeSite = sites.find(site => site.id === active.siteId)!
   const recentViewers = [...viewers].sort((a, b) => b.order - a.order);
 
   const updateViewers = useCallback((update: (prev: Viewer[], order: number) => Viewer[], increaseOrder = false) => {
@@ -82,58 +70,6 @@ function App() {
       };
     });
   }, []);
-
-  const fetchPageData = useCallback(async (targetPage: number, append: boolean = false, tabOverride?: TabInfo) => {
-    const targetTab = tabOverride || activeTab;
-    if (!targetTab) return;
-
-    const requestId = ++currentRequestId.current;
-
-    if (append) {
-      setLoadingMore(true);
-      setLoading(false); // 清除可能卡住的全局 loading 状态
-    } else {
-      setItems([]);
-      setPage(targetPage);
-      setLoading(true);
-      setLoadingMore(false); // 清除可能卡住的 loadingMore 状态
-    }
-    setError('');
-
-    try {
-      let baseUrl = targetTab.url;
-      if (baseUrl.endsWith('/')) {
-        baseUrl = baseUrl.slice(0, -1);
-      }
-      const url = targetPage === 1
-        ? targetTab.url
-        : `${baseUrl}/page/${targetPage}/`;
-      
-      const data = await api.getList(url);
-
-      if (requestId !== currentRequestId.current) return;
-
-      setItems(prev => append ? [...prev, ...data] : data);
-      setPage(targetPage);
-      if (!append) setExploreGridKey(prev => prev + 1);
-    } catch (err: unknown) {
-      if (requestId !== currentRequestId.current) return;
-      setError(err instanceof Error ? err.message : '获取数据失败');
-    } finally {
-      if (requestId === currentRequestId.current) {
-        if (append) setLoadingMore(false);
-        else setLoading(false);
-      }
-    }
-  }, [activeTab]);
-
-  useEffect(() => {
-    return api.init(item => {
-      setItems(prev => prev.map(card => updateItem(card, item)));
-      setSavedItems(prev => prev.map(card => updateItem(card, item)));
-      updateViewers(prev => prev.map(viewer => ({ ...viewer, card: updateItem(viewer.card, item) })));
-    });
-  }, [updateViewers]);
 
   const showToast = useCallback((text: string) => {
     window.clearTimeout(toastTimeout.current);
@@ -177,87 +113,57 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
+  function handleAddTab() {
+    const url = prompt('请输入列表链接 (URL)', 'https://')?.trim()
+    if (!url) return
+    const site = getSite(url)
+    if (!site) return showToast('暂不支持该网站')
+    const title = prompt('请输入列表标题', site.title)?.trim()
+    if (title) explorer.submit(url, title)
+  }
 
-    void Promise.resolve().then(() => {
-      if (!cancelled) return fetchPageData(1, false, activeTab);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, fetchPageData]);
-
-  const handleCloseTab = useCallback((id: string) => {
-    setTabs(prev => {
-      const next = prev.filter(t => t.id !== id);
-      setActiveTabId(currentActive => {
-        if (currentActive === id && next.length > 0) {
-          return next[next.length - 1].id;
-        }
-        return currentActive;
-      });
-      return next;
-    });
-  }, []);
-
-  const handleAddTab = useCallback(() => {
-    const url = prompt('请输入网站链接 (URL):', 'https://');
-    if (!url) return;
-    const title = prompt('请输入标签标题:', 'New Tab');
-    if (!title) return;
-
-    const newTab: TabInfo = {
-      id: Date.now().toString(),
-      title,
-      url,
-      closable: true
-    };
-    setTabs(prev => [...prev, newTab]);
-    setActiveTabId(newTab.id);
-  }, []);
-
-  const handleSelectCard = useCallback((card: CardType) => {
-    setSavedItems(prev => {
-      if (!prev.find(item => item.key === card.key)) {
-        return [card, ...prev];
+  function showViewer(key: string, url: string) {
+    updateViewers((prev, order) => {
+      if (prev.some(v => v.url === url)) {
+        return prev.map(v => v.url === url ? { ...v, show: true, order } : v)
       }
-      return prev;
-    });
-  }, []);
+      const next = [...prev]
+      if (next.length >= 20) {
+        const oldest = next.reduce((a, b) => a.order < b.order ? a : b)
+        next.splice(next.indexOf(oldest), 1)
+      }
+      return [...next, { key, url, order, show: true }]
+    }, true)
+  }
 
-  const handleViewCard = useCallback((card: CardType) => {
-    if (cardTypeIsItem(card)) {
-      const url = card.info[0].url;
-      updateViewers((prev, currentOrder) => {
-        const existing = prev.find(v => v.url === url);
-        if (existing) {
-          return prev.map(v => v.url === url ? { ...v, order: currentOrder, show: true, key: card.key, card } : v);
-        }
-
-        const next = [...prev];
-        if (next.length >= 20) {
-          let minIndex = 0;
-          for (let i = 1; i < next.length; i++) {
-            if (next[i].order < next[minIndex].order) minIndex = i;
-          }
-          next.splice(minIndex, 1);
-        }
-        next.push({ url, order: currentOrder, show: true, key: card.key, card });
-        return next;
-      }, true);
-    } else if (card.type === 'list') {
-      window.alert('todo');
+  function openSource(card: CardType, source: Source) {
+    setChoice(undefined)
+    if (card.type === 'item') {
+      commit(draft => draft.viewed(card.key))
+      showViewer(card.key, source.url)
+    } else {
+      explorer.openList(card, source.url)
     }
-  }, [updateViewers]);
+  }
 
-  const loadMore = useCallback(() => {
-    // 即使有 error，只要用户继续滚动或重试，也允许重新触发
-    if (!loading && !loadingMore && items.length > 0) {
-      fetchPageData(page + 1, true);
-    }
-  }, [loading, loadingMore, items.length, page, fetchPageData]);
+  function openCard(card: CardType) {
+    const sources = card.type === 'list' && card.kind === 'site'
+      ? [card.source] : sourceChoices(card.sources, active.siteId)
+    if (!sources.length) return showToast('暂无列表链接，打开相关作品详情后可补全')
+    if (sources.length > 1) return setChoice({ card, sources })
+    openSource(card, sources[0])
+  }
+
+  function openCredit(credit: Credit) {
+    const list = commit(draft => {
+      const list = 'parsed' in credit
+        ? draft.resolve(credit.kind, credit.parsed, credit.siteId, credit.cover)
+        : credit
+      draft.add(list)
+      return list
+    })
+    openCard(list)
+  }
 
   const handleFocusIframe = useCallback((url: string) => {
     updateViewers((prev, currentOrder) => prev.map(v => v.url === url ? { ...v, order: currentOrder } : v), true);
@@ -275,7 +181,7 @@ function App() {
     if (input) {
       const target = parseInt(input, 10);
       if (!isNaN(target) && target > 0) {
-        fetchPageData(target, false);
+        void explorer.jump(target);
       }
     }
   };
@@ -295,6 +201,21 @@ function App() {
         )}
       </div>
 
+      {storageError && <div role="alert" className="fixed bottom-0 left-0 z-[11000] bg-red-900 p-2">本地清单写入失败，部分更改仅在本次会话中有效</div>}
+      {choice && (
+        <div className="fixed inset-0 z-[11000] flex items-center justify-center bg-black/60" onClick={() => setChoice(undefined)}>
+          <div role="dialog" aria-label="选择来源" className="flex flex-col gap-2 p-4 rounded-lg bg-gray-800 max-w-lg" onClick={e => e.stopPropagation()}>
+            <strong>选择来源</strong>
+            {choice.sources.map(source => (
+              <button key={source.url} className="text-left break-all" onClick={() => openSource(choice.card, source)}>
+                {getSite(source.url)?.title} · {new URL(source.url).pathname}
+              </button>
+            ))}
+            <button onClick={() => setChoice(undefined)}>取消</button>
+          </div>
+        </div>
+      )}
+
       {/* 左侧列表 */}
       <div className="w-1/2 flex flex-col border-r border-gray-700 relative">
         {/* Tab 栏 */}
@@ -302,18 +223,19 @@ function App() {
           {tabs.map(tab => (
             <div
               key={tab.id}
-              onClick={() => setActiveTabId(tab.id)}
+              onClick={() => explorer.select(tab)}
               className={`group flex items-center px-4 py-2 cursor-pointer border-r border-gray-700 min-w-max text-sm select-none transition-colors ${
-                activeTabId === tab.id ? 'bg-gray-700 text-white font-bold' : 'text-gray-400 hover:bg-gray-700/50 hover:text-gray-200'
+                active.id === tab.id ? 'bg-gray-700 text-white font-bold' : 'text-gray-400 hover:bg-gray-700/50 hover:text-gray-200'
               }`}
             >
-              <span>{tab.title}</span>
-              {tab.closable && (
+              {tab.listKey && <span className="mr-1 text-xs text-gray-400">{new URL(tab.url).hostname} ·</span>}
+              <span className="max-w-42 truncate" title={tab.title}>{(tab.listKey && library.lists.get(tab.listKey)?.title) || tab.title}</span>
+              {tab.listKey && (
                 <span
                   className="ml-2 w-4 h-4 flex items-center justify-center rounded hover:bg-gray-500 text-gray-400 hover:text-white transition-colors"
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleCloseTab(tab.id);
+                    explorer.close(tab.id);
                   }}
                 >
                   ×
@@ -329,29 +251,41 @@ function App() {
             +
           </div>
         </div>
-        <div className="flex-1 p-4 relative">
+        <form className="flex items-center gap-2 px-4 pt-3" onSubmit={event => {
+          event.preventDefault()
+          const keyword = query.trim()
+          if (keyword) explorer.submit(searchUrl(activeSite, keyword), '搜索「' + keyword + '」')
+        }}>
+          <input type="search" className="min-w-0 flex-1 bg-gray-800 rounded-md px-3 h-9 text-sm border border-gray-700 focus:border-teal-500 outline-none"
+            placeholder={'搜索 ' + activeSite.title} aria-label="搜索当前网站" value={query} onChange={event => setQuery(event.target.value)} />
+          <button type="submit" className="flex gap-2 items-center px-3 h-9 bg-gray-700 hover:bg-gray-600" title="搜索"><Search size={15} />搜索</button>
+        </form>
+        <div className="flex-1 min-h-0 p-4 relative">
           {loading && items.length === 0 && <div className="text-gray-400 absolute inset-0 flex items-center justify-center">加载中... (正在后台打开页面解析)</div>}
-          {error && items.length === 0 && <div className="text-red-400 absolute inset-0 flex items-center justify-center">错误: {error}</div>}
+          {error && items.length === 0 && <button className="absolute inset-0 z-1 m-auto h-fit text-red-400" onClick={explorer.retry}>{error}，点击重试</button>}
           {!loading && !error && items.length === 0 && (
             <div className="text-gray-500 absolute inset-0 flex items-center justify-center">暂无数据</div>
           )}
 
           <VirtuosoGrid
-            key={exploreGridKey}
+            key={explorer.gridKey}
             style={{ height: '100%' }}
             data={items}
-            endReached={loadMore}
+            rangeChanged={({ endIndex }) => {
+              if (items.length && endIndex >= items.length - 1 && !error) loadMore()
+            }}
             components={{
               List: GridContainer,
               Footer: () => (
                 <div className="w-full col-span-3 pb-4">
-                  {loadingMore && <div className="text-center text-gray-400">正在加载下一页...</div>}
+                  {loading && items.length > 0 && <div className="text-center text-gray-400">正在加载下一页...</div>}
                   {error && items.length > 0 && <div className="text-center text-red-400 cursor-pointer" onClick={loadMore}>加载失败，点击重试: {error}</div>}
                 </div>
               )
             }}
             itemContent={(index, item) => (
-              <CardUI key={`${item.key}_${index}`} data={item} imageSrcOverride={testImageUrl} onClick={handleSelectCard} onCopy={handleCopy} />
+              <CardUI key={item.rj + index} data={item} library={library} imageSrcOverride={testImageUrl}
+                onClick={() => commit(draft => draft.merge(item, true))} onCredit={openCredit} onCopy={handleCopy} />
             )}
           />
         </div>
@@ -376,7 +310,7 @@ function App() {
               activeRightTab === 'saved' ? 'border-green-400 bg-gray-800 text-green-400' : 'border-transparent bg-transparent text-gray-400 hover:bg-gray-800 hover:text-gray-200'
             }`}
           >
-            已保存至内存 ({savedItems.length})
+            浏览清单 ({savedItems.length})
           </button>
           <button
             type="button"
@@ -404,7 +338,8 @@ function App() {
               <div className="h-full overflow-y-auto">
                 <div className="grid grid-cols-3 gap-4 auto-rows-max">
                   {recentViewers.map(viewer => (
-                    <RecentCard key={viewer.url} data={viewer.card} imageSrcOverride={testImageUrl} onClick={handleViewCard} />
+                    <RecentCard key={viewer.url} data={library.items.get(viewer.key)!} imageSrcOverride={testImageUrl}
+                      onClick={() => showViewer(viewer.key, viewer.url)} />
                   ))}
                 </div>
               </div>
@@ -418,8 +353,9 @@ function App() {
               components={{
                 List: GridContainer,
               }}
-              itemContent={(index, item) => (
-                <CardUI key={`${item.key}_${index}`} data={item} imageSrcOverride={testImageUrl} onClick={handleViewCard} onCopy={handleCopy} />
+              itemContent={(_, item) => (
+                <CardUI key={item.key} data={item} library={library} imageSrcOverride={testImageUrl} onClick={() => openCard(item)}
+                  onCredit={openCredit} onCopy={handleCopy} onRemove={() => commit(draft => draft.remove(item))} />
               )}
             />
           )}
@@ -435,8 +371,8 @@ function App() {
           onCopy={handleCopy}
           onFocus={() => handleFocusIframe(v.url)}
           onDelete={() => {
-            setSavedItems(prev => prev.filter(item => item.key !== v.key));
-            updateViewers(prev => prev.filter(u => u.url !== v.url));
+            commit(draft => draft.remove({ type: 'item', key: v.key }))
+            updateViewers(prev => prev.filter(u => u.key !== v.key))
           }}
           onMinimize={() => updateViewers(prev => prev.map(u => u.url === v.url ? { ...u, show: false } : u))}
           onClose={() => updateViewers(prev => prev.filter(u => u.url !== v.url))}
