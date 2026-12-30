@@ -12,7 +12,7 @@ interface FloatingViewerProps {
   show: boolean;
   onCopy: (text: string) => void;
   onFocus: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   onMinimize: () => void;
   onClose: () => void;
 }
@@ -68,14 +68,16 @@ export const FloatingViewer: React.FC<FloatingViewerProps> = ({ title, children,
           {url}
         </span>
         <div className="h-full flex items-stretch shrink-0 mr-4">
-          <button
-            type="button"
-            title="从右侧列表删除"
-            onClick={onDelete}
-            className={`${windowButtonClassName} text-red-400 hover:bg-red-500/20 hover:text-red-300`}
-          >
-            <Trash2 size={16} className="shrink-0" aria-hidden="true" />
-          </button>
+          {onDelete && (
+            <button
+              type="button"
+              title="从右侧列表删除"
+              onClick={onDelete}
+              className={`${windowButtonClassName} text-red-400 hover:bg-red-500/20 hover:text-red-300`}
+            >
+              <Trash2 size={16} className="shrink-0" aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             title="刷新窗口"

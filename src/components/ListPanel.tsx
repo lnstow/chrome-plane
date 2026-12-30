@@ -10,6 +10,7 @@ interface ListPanelProps {
     url: string
     listKey?: string
     submission?: SiteList
+    onSubmitted?: (list: SiteList) => void
     openCount?: number
     visible: boolean
     library: ReturnType<typeof useLibrary>['library']
@@ -20,7 +21,7 @@ interface ListPanelProps {
 }
 
 // 每个已访问的 Tab 和列表浮窗各自持有分页、滚动位置和未完成的请求。
-export function ListPanel({ url, listKey, submission, openCount, visible, library, commit, imageSrcOverride, onCredit, onCopy }: ListPanelProps) {
+export function ListPanel({ url, listKey, submission, onSubmitted, openCount, visible, library, commit, imageSrcOverride, onCredit, onCopy }: ListPanelProps) {
     const [items, setItems] = useState<ParsedItem[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
@@ -61,6 +62,7 @@ export function ListPanel({ url, listKey, submission, openCount, visible, librar
                         draft.updatePreview(list.key, rows)
                     }
                 })
+                if (pendingSubmission.current) onSubmitted?.(pendingSubmission.current)
                 pendingSubmission.current = undefined
             }
             // 部分站点超出末页会重复返回最后一页。
@@ -80,7 +82,7 @@ export function ListPanel({ url, listKey, submission, openCount, visible, librar
                 setLoading(false)
             }
         }
-    }, [commit, url, listKey])
+    }, [commit, url, listKey, onSubmitted])
 
     useEffect(() => {
         let cancelled = false

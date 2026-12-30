@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test'
 import { Library } from './item-merge'
 import type { ParsedItem } from './model'
-import { pageUrl, siteList, sourceChoices } from './sites'
+import { pageUrl, searchUrl, siteList, sites, sourceChoices } from './sites'
 
 const a: ParsedItem = {
     rj: 'rj296033', title: '原始标题', cover: 'original',
@@ -124,4 +124,11 @@ test('搜索按站点和条件区分，分页和参数顺序不影响身份', ()
     expect(key(a)).not.toBe(key(a.replace('japaneseasmr.com', 'asmr18.fans')))
     expect(pageUrl(a, 2)).toContain('/page/2/?order=asc&s=')
     expect(pageUrl('https://asmr.one/works?keyword=abc&page=6', 3)).toBe('https://asmr.one/works?keyword=abc&page=3')
+})
+
+test('ASMR+18 主页在 boys 分类内翻页，搜索保持全站范围', () => {
+    const site = sites.find(s => s.id === 'asmr18')!
+    expect(pageUrl(site.url)).toBe('https://asmr18.fans/boys/')
+    expect(pageUrl(site.url, 2)).toBe('https://asmr18.fans/boys/page/2/')
+    expect(pageUrl(searchUrl(site, 'RJ296033'), 2)).toBe('https://asmr18.fans/page/2/?s=RJ296033')
 })

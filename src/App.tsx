@@ -2,8 +2,8 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { useLibrary } from './use-library'
 import { useExplorer } from './use-explorer'
 import type { Library } from './item-merge'
-import type { CardType, HistoryEntry, Source } from './model'
-import { getSite, searchUrl, sites, sourceChoices } from './sites'
+import type { CardType, HistoryEntry, SiteList, Source } from './model'
+import { getSite, searchUrl, siteList, sites, sourceChoices } from './sites'
 import { CardUI, type Credit } from './components/Card'
 import { RecentCard } from './components/RecentCard'
 import { FloatingViewer } from './components/FloatingViewer'
@@ -11,17 +11,19 @@ import { ListPanel } from './components/ListPanel'
 import { VirtuosoGrid } from 'react-virtuoso'
 import { CopyMinus, RefreshCw, Search } from 'lucide-react'
 
-type Destination = 'tab' | 'window'
-
 interface Viewer extends HistoryEntry {
   url: string;
   order: number;
   openCount: number;
+  revision: number;
+  submission?: SiteList;
   show: boolean;
 }
 
 function viewerCard(library: Library, viewer: Viewer) {
-  return viewer.type === 'list' ? library.listForPage(viewer.key, viewer.url) : library.items.get(viewer.key)
+  return viewer.type === 'list'
+    ? library.listForPage(viewer.key, viewer.url) ?? viewer.submission
+    : library.items.get(viewer.key)
 }
 
 function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
@@ -29,7 +31,7 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
   const explorer = useExplorer()
   const { tabs, active } = explorer
   const [query, setQuery] = useState('')
-  const [choice, setChoice] = useState<{ card: CardType, sources: Source[], destination: Destination }>()
+  const [choice, setChoice] = useState<{ card: CardType, sources: Source[] }>()
   const savedItems = library.history.flatMap(entry => library.get(entry) ?? [])
   const [activeRightTab, setActiveRightTab] = useState<'saved' | 'recent'>('saved');
   const [{ viewers: openWindows }, setViewerState] = useState<{ viewers: Viewer[], viewerOrderCounter: number }>({
@@ -119,36 +121,40 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
     if (title) explorer.submit(url, title)
   }
 
-  function showViewer({ type, key }: HistoryEntry, url: string) {
+  function showViewer({ type, key }: HistoryEntry, url: string, submission?: SiteList) {
     updateViewers((prev, order) => {
       if (prev.some(v => v.url === url)) {
-        return prev.map(v => v.url === url ? { ...v, type, key, show: true, order, openCount: v.openCount + 1 } : v)
+        // 主动搜索重新请求第一页，恢复已有窗口则保留当前位置。
+        return prev.map(v => v.url === url ? {
+          ...v, type, key, show: true, order, openCount: v.openCount + 1,
+          ...(submission && { submission, revision: v.revision + 1 }),
+        } : v)
       }
       const next = [...prev]
       if (next.length >= 20) {
         const oldest = next.reduce((a, b) => a.order < b.order ? a : b)
         next.splice(next.indexOf(oldest), 1)
       }
-      return [...next, { type, key, url, order, show: true, openCount: 1 }]
+      return [...next, { type, key, url, order, show: true, openCount: 1, revision: 0, submission }]
     }, true)
   }
 
-  function openSource(card: CardType, source: Source, destination: Destination) {
+  const finishSearch = useCallback((submission: SiteList) => {
+    updateViewers(prev => prev.map(v => v.submission === submission ? { ...v, submission: undefined } : v))
+  }, [updateViewers])
+
+  function openSource(card: CardType, source: Source) {
     setChoice(undefined)
-    if (card.type === 'list' && destination === 'tab') {
-      explorer.openList(card, source.url)
-      return
-    }
     if (card.type === 'item') commit(draft => draft.viewed(card.key))
     showViewer(card, source.url)
   }
 
-  function openCard(card: CardType, destination: Destination = 'window', siteId = active.siteId) {
+  function openCard(card: CardType, siteId = active.siteId) {
     const sources = card.type === 'list' && card.kind === 'site'
       ? [card.source] : sourceChoices(card.sources, siteId)
     if (!sources.length) return showToast('暂无列表链接，打开相关作品详情后可补全')
-    if (sources.length > 1) return setChoice({ card, sources, destination })
-    openSource(card, sources[0], destination)
+    if (sources.length > 1) return setChoice({ card, sources })
+    openSource(card, sources[0])
   }
 
   function removeCard(card: HistoryEntry) {
@@ -156,7 +162,7 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
     updateViewers(prev => prev.filter(v => v.type !== card.type || viewerCard(library, v)?.key !== card.key))
   }
 
-  function openCredit(credit: Credit, destination: Destination, siteId = active.siteId) {
+  function openCredit(credit: Credit, siteId = active.siteId) {
     const list = commit(draft => {
       const list = 'parsed' in credit
         ? draft.resolve(credit.kind, credit.parsed, credit.siteId, credit.cover)
@@ -164,7 +170,7 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
       draft.add(list)
       return list
     })
-    openCard(list, destination, siteId)
+    openCard(list, siteId)
   }
 
   const handleFocusViewer = useCallback((url: string) => {
@@ -199,7 +205,7 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
           <div role="dialog" aria-label="选择来源" className="flex flex-col gap-2 p-4 rounded-lg bg-gray-800 max-w-lg" onClick={e => e.stopPropagation()}>
             <strong>选择来源</strong>
             {choice.sources.map(source => (
-              <button key={source.url} className="text-left break-all" onClick={() => openSource(choice.card, source, choice.destination)}>
+              <button key={source.url} className="text-left break-all" onClick={() => openSource(choice.card, source)}>
                 {getSite(source.url)?.title} · {new URL(source.url).pathname}
               </button>
             ))}
@@ -246,7 +252,9 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
         <form className="flex items-center gap-2 px-4 pt-3" onSubmit={event => {
           event.preventDefault()
           const keyword = query.trim()
-          if (keyword) explorer.submit(searchUrl(activeSite, keyword), '搜索「' + keyword + '」')
+          if (!keyword) return
+          const list = siteList(searchUrl(activeSite, keyword), '搜索「' + keyword + '」')
+          showViewer(list, list.source.url, list)
         }}>
           <button type="button" onClick={explorer.refresh} className="flex items-center justify-center h-9 w-9 p-0 bg-gray-700 hover:bg-gray-600" title="刷新当前列表">
             <RefreshCw size={15} />
@@ -259,7 +267,7 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
           {tabs.filter(tab => tab.visited).map(tab => (
             <ListPanel key={tab.id + ':' + tab.revision} url={tab.url} listKey={tab.listKey} submission={tab.submission}
               visible={active.id === tab.id} library={library} commit={commit} imageSrcOverride={testImageUrl}
-              onCredit={credit => openCredit(credit, 'tab')} onCopy={handleCopy} />
+              onCredit={openCredit} onCopy={handleCopy} />
           ))}
         </div>
       </div>
@@ -317,7 +325,7 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
               listClassName="grid grid-cols-3 gap-4 auto-rows-max"
               itemContent={(_, item) => (
                 <CardUI key={item.key} data={item} library={library} imageSrcOverride={testImageUrl} onClick={() => openCard(item)}
-                  onCredit={credit => openCredit(credit, 'window')} onCopy={handleCopy} onRemove={() => removeCard(item)} />
+                  onCredit={openCredit} onCopy={handleCopy} onRemove={() => removeCard(item)} />
               )}
             />
           )}
@@ -333,14 +341,15 @@ function App({ db, initial }: { db: IDBDatabase, initial: Library }) {
           show={v.show}
           onCopy={handleCopy}
           onFocus={() => handleFocusViewer(v.url)}
-          onDelete={() => removeCard(v.card)}
+          onDelete={library.get(v.card) ? () => removeCard(v.card) : undefined}
           onMinimize={() => updateViewers(prev => prev.map(u => u.url === v.url ? { ...u, show: false } : u))}
           onClose={() => updateViewers(prev => prev.filter(u => u.url !== v.url))}
         >
           {v.type === 'list' ? (
-            <ListPanel url={v.url} listKey={v.key} visible={v.show} openCount={v.openCount}
+            <ListPanel key={v.revision} url={v.url} listKey={v.key} visible={v.show} openCount={v.openCount}
+              submission={v.submission} onSubmitted={finishSearch}
               library={library} commit={commit} imageSrcOverride={testImageUrl}
-              onCredit={credit => openCredit(credit, 'window', getSite(v.url)?.id)} onCopy={handleCopy} />
+              onCredit={credit => openCredit(credit, getSite(v.url)?.id)} onCopy={handleCopy} />
           ) : null}
         </FloatingViewer>
       ))}

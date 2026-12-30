@@ -2,7 +2,7 @@ import type { Source, SiteList } from './model'
 
 export const sites = [
     { id: 'japaneseasmr', title: 'JapaneseASMR', url: 'https://japaneseasmr.com/' },
-    { id: 'asmr18', title: 'ASMR+18', url: 'https://asmr18.fans/' },
+    { id: 'asmr18', title: 'ASMR+18', url: 'https://asmr18.fans/boys/' },
     { id: 'asmrOne', title: 'ASMR Online', url: 'https://asmr.one/works' },
 ]
 
@@ -14,6 +14,8 @@ export function getSite(url: string) {
 
 export function searchUrl(site: typeof sites[number], keyword: string) {
     const url = new URL(site.url)
+    // ASMR+18 的主页使用分类页，搜索仍走全站入口。
+    if (site.id === 'asmr18') url.pathname = '/'
     url.searchParams.set(site.id === 'asmrOne' ? 'keyword' : 's', keyword.trim())
     return url.href
 }
